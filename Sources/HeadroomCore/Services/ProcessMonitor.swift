@@ -233,6 +233,17 @@ public final class ProcessMonitor: @unchecked Sendable {
     }
 
     private static func readProcessName(pid: Int32) -> String? {
+        var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let pathLen = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
+        if pathLen > 0 {
+            let bytes = pathBuffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+            let fullPath = String(decoding: bytes, as: UTF8.self)
+            let last = URL(fileURLWithPath: fullPath).lastPathComponent
+            if !last.isEmpty {
+                return last
+            }
+        }
+
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         let len = proc_name(pid, &buffer, UInt32(buffer.count))
         guard len > 0 else { return nil }

@@ -40,14 +40,14 @@ final class HeadroomAppDelegate: NSObject, NSApplicationDelegate {
         L10n.shared.setLanguage(.en)
 
         let captures: [(String, PopoverTab, CGFloat)] = [
-            ("popover_overview.png", .overview, 540),
+            ("popover_overview.png", .overview, 556),
             ("popover_vram.png", .vram, 520),
             ("popover_settings.png", .settings, 588)
         ]
 
         for (filename, tab, height) in captures {
             let coord = AppCoordinator.makeDemoCoordinator(tab: tab)
-            let width: CGFloat = 376
+            let width: CGFloat = 400
             let root = PopoverRootView(coordinator: coord)
                 .frame(width: width, height: height, alignment: .top)
                 .background(Color(red: 0.11, green: 0.12, blue: 0.15))

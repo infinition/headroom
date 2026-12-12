@@ -80,13 +80,17 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         }
         guard let button = statusItem?.button else { return }
 
+        // Populate memory & top processes BEFORE creating the hosting controller
+        // so NSPopover computes its initial preferredContentSize with real rows.
+        coordinator.setPopoverOpen(true)
+
         let pop = popover ?? makePopover()
         if pop.contentViewController == nil {
             let hosting = NSHostingController(rootView: PopoverRootView(coordinator: coordinator))
+            hosting.sizingOptions = [.preferredContentSize]
             pop.contentViewController = hosting
         }
 
-        coordinator.setPopoverOpen(true)
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         NSApp.activate(ignoringOtherApps: true)
         installOutsideClickMonitor()

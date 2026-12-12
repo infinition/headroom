@@ -29,7 +29,7 @@ public struct PopoverRootView: View {
                 }
             }
         }
-        .frame(width: 376)
+        .frame(width: 400)
         .background(.ultraThinMaterial)
     }
 
@@ -337,6 +337,10 @@ private struct OverviewTabView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 20)
             } else {
+                let rowHeight: CGFloat = 38
+                let confirmExtra: CGFloat = coordinator.confirmingPID != nil ? 34 : 0
+                let listHeight = min(CGFloat(coordinator.processes.count) * rowHeight + confirmExtra, 316)
+
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(spacing: 4) {
                         ForEach(coordinator.processes) { entry in
@@ -358,7 +362,7 @@ private struct OverviewTabView: View {
                     }
                     .padding(.trailing, 2)
                 }
-                .frame(maxHeight: 268)
+                .frame(height: listHeight)
             }
         }
     }
@@ -386,7 +390,8 @@ private struct ProcessRowView: View {
                 Text(entry.name)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(.middle)
+                    .help(entry.name)
 
                 if entry.isLLMRelated {
                     Text(l10n.t("processes.llm_badge"))
@@ -395,6 +400,7 @@ private struct ProcessRowView: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
                         .background(HeadroomPalette.llmBadge.opacity(0.15), in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 Spacer(minLength: 4)
@@ -402,6 +408,7 @@ private struct ProcessRowView: View {
                 Text(l10n.formatMemoryCompact(entry.memoryBytes))
                     .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.primary.opacity(0.9))
+                    .fixedSize(horizontal: true, vertical: false)
 
                 if entry.isProtected {
                     Image(systemName: "lock.fill")
@@ -676,9 +683,8 @@ private struct SettingsTabView: View {
     @ObservedObject var l10n: L10n
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 12) {
-                sectionCard(title: l10n.t("settings.section.menubar")) {
+        VStack(alignment: .leading, spacing: 11) {
+            sectionCard(title: l10n.t("settings.section.menubar")) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(l10n.t("settings.menubar_style"))
                             .font(.system(size: 11))
@@ -795,10 +801,8 @@ private struct SettingsTabView: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 4)
-            }
-            .padding(12)
         }
-        .frame(maxHeight: 500)
+        .padding(12)
     }
 
     private func settingsToggleRow(title: String, subtitle: String?, isOn: Binding<Bool>) -> some View {
