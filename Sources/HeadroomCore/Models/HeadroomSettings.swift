@@ -22,6 +22,7 @@ public struct HeadroomSettings: Codable, Equatable, Sendable {
     public var confirmBeforeQuit: Bool
     public var launchAtLogin: Bool
     public var language: AppLanguage
+    public var gameModePinnedBundleIDs: [String]
 
     public static let allowedRefreshIntervals = [1, 2, 3, 5]
 
@@ -34,7 +35,8 @@ public struct HeadroomSettings: Codable, Equatable, Sendable {
         showTemperatureInMenuBar: Bool = false,
         confirmBeforeQuit: Bool = true,
         launchAtLogin: Bool = false,
-        language: AppLanguage = .system
+        language: AppLanguage = .system,
+        gameModePinnedBundleIDs: [String] = []
     ) {
         self.menuBarStyle = menuBarStyle
         self.menuBarMetric = menuBarMetric
@@ -46,6 +48,35 @@ public struct HeadroomSettings: Codable, Equatable, Sendable {
         self.confirmBeforeQuit = confirmBeforeQuit
         self.launchAtLogin = launchAtLogin
         self.language = language
+        self.gameModePinnedBundleIDs = Array(Set(gameModePinnedBundleIDs)).sorted()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case menuBarStyle
+        case menuBarMetric
+        case refreshIntervalSeconds
+        case thermalTintEnabled
+        case exactTemperatureEnabled
+        case showTemperatureInMenuBar
+        case confirmBeforeQuit
+        case launchAtLogin
+        case language
+        case gameModePinnedBundleIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.menuBarStyle = try c.decodeIfPresent(MenuBarStyle.self, forKey: .menuBarStyle) ?? .both
+        self.menuBarMetric = try c.decodeIfPresent(MenuBarMetric.self, forKey: .menuBarMetric) ?? .available
+        let rawInterval = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalSeconds) ?? 2
+        self.refreshIntervalSeconds = Self.allowedRefreshIntervals.contains(rawInterval) ? rawInterval : 2
+        self.thermalTintEnabled = try c.decodeIfPresent(Bool.self, forKey: .thermalTintEnabled) ?? true
+        self.exactTemperatureEnabled = try c.decodeIfPresent(Bool.self, forKey: .exactTemperatureEnabled) ?? false
+        self.showTemperatureInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showTemperatureInMenuBar) ?? false
+        self.confirmBeforeQuit = try c.decodeIfPresent(Bool.self, forKey: .confirmBeforeQuit) ?? true
+        self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        self.language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        self.gameModePinnedBundleIDs = try c.decodeIfPresent([String].self, forKey: .gameModePinnedBundleIDs) ?? []
     }
 }
 

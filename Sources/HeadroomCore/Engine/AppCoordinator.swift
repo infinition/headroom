@@ -5,6 +5,7 @@ import ServiceManagement
 
 public enum PopoverTab: String, CaseIterable, Sendable {
     case overview
+    case gameMode
     case vram
     case settings
 }
@@ -33,12 +34,18 @@ public final class AppCoordinator: ObservableObject {
     @Published public private(set) var isApplyingVRAM: Bool = false
     @Published public var vramFeedback: FeedbackBanner?
     @Published public var processFeedback: FeedbackBanner?
+    @Published public var gameModeFeedback: FeedbackBanner?
     @Published public var confirmingPID: Int32?
+    @Published public private(set) var gameModeSession: GameModeSession
+    @Published public private(set) var gameModeApps: [GameModeAppItem] = []
+    @Published public private(set) var isTogglingGameMode: Bool = false
 
     public let chipName: String
     public let isVRAMControlSupported: Bool
 
     private let settingsStore: SettingsStore
+    private let gameModeSessionStore: GameModeSessionStore
+    private let gameModeService: GameModeService
     private let memorySampler: MemorySampler
     private let thermalSampler: ThermalSampler
     private let processMonitor: ProcessMonitor
@@ -53,6 +60,8 @@ public final class AppCoordinator: ObservableObject {
 
     public init(
         settingsStore: SettingsStore = SettingsStore(),
+        gameModeSessionStore: GameModeSessionStore = GameModeSessionStore(),
+        gameModeService: GameModeService = GameModeService(),
         memorySampler: MemorySampler = MemorySampler(),
         thermalSampler: ThermalSampler = ThermalSampler(),
         processMonitor: ProcessMonitor = ProcessMonitor(),
@@ -60,6 +69,8 @@ public final class AppCoordinator: ObservableObject {
         isDemoMode: Bool = false
     ) {
         self.settingsStore = settingsStore
+        self.gameModeSessionStore = gameModeSessionStore
+        self.gameModeService = gameModeService
         self.memorySampler = memorySampler
         self.thermalSampler = thermalSampler
         self.processMonitor = processMonitor
@@ -69,6 +80,7 @@ public final class AppCoordinator: ObservableObject {
 
         let loaded = settingsStore.load()
         self.settings = loaded
+        self.gameModeSession = isDemoMode ? .inactive : gameModeSessionStore.load()
         self.chipName = memorySampler.chipName
         self.isVRAMControlSupported = vramService.isSupported()
         self.memory = isDemoMode ? .placeholder : memorySampler.sample(includeDetailedGPU: false)
@@ -131,10 +143,15 @@ public final class AppCoordinator: ObservableObject {
         if open {
             processFeedback = nil
             vramFeedback = nil
+            gameModeFeedback = nil
             tick(forceProcessRefresh: true)
+            if selectedTab == .gameMode {
+                refreshGameModeApps()
+            }
         } else {
-            // Release process list references when popover closes to keep idle memory minimal.
+            // Release process & app catalog lists when popover closes to keep idle memory minimal.
             processes = []
+            gameModeApps = []
         }
     }
 
@@ -209,6 +226,151 @@ public final class AppCoordinator: ObservableObject {
 
     public func cancelQuitConfirmation() {
         confirmingPID = nil
+    }
+
+    // MARK: - Game Mode (Pin Apps, Suspend on ON, Restore Only Suspended on OFF)
+
+    public var isGameModeActive: Bool {
+        gameModeSession.isActive
+    }
+
+    public func isGameModePinned(_ bundleIdentifier: String) -> Bool {
+        settings.gameModePinnedBundleIDs.contains(bundleIdentifier)
+    }
+
+    public func isEligibleForGameModePin(_ entry: ProcessEntry) -> Bool {
+        guard !entry.isProtected, let bid = entry.bundleIdentifier else { return false }
+        return GameModePlanner.isEligibleBundleID(bid, selfBundleID: Bundle.main.bundleIdentifier)
+    }
+
+    public func toggleGameModePin(_ bundleIdentifier: String) {
+        guard GameModePlanner.isEligibleBundleID(bundleIdentifier, selfBundleID: Bundle.main.bundleIdentifier) else {
+            return
+        }
+        updateSettings { s in
+            if s.gameModePinnedBundleIDs.contains(bundleIdentifier) {
+                s.gameModePinnedBundleIDs.removeAll { $0 == bundleIdentifier }
+            } else {
+                s.gameModePinnedBundleIDs.append(bundleIdentifier)
+                s.gameModePinnedBundleIDs.sort()
+            }
+        }
+        if !gameModeApps.isEmpty {
+            refreshGameModeApps()
+        }
+    }
+
+    public func refreshGameModeApps() {
+        guard !isDemoMode else { return }
+        let pinned = Set(settings.gameModePinnedBundleIDs)
+        let suspended = Set(gameModeSession.suspendedApps.map(\.bundleIdentifier))
+        gameModeApps = gameModeService.discoverApps(
+            pinnedBundleIDs: pinned,
+            suspendedBundleIDs: suspended
+        )
+    }
+
+    public func toggleGameMode() {
+        guard !isTogglingGameMode else { return }
+        if isGameModeActive {
+            deactivateGameMode()
+        } else {
+            activateGameMode()
+        }
+    }
+
+    public func activateGameMode() {
+        guard !isTogglingGameMode, !isGameModeActive else { return }
+        let pinned = Set(settings.gameModePinnedBundleIDs)
+        guard !pinned.isEmpty else {
+            selectedTab = .gameMode
+            refreshGameModeApps()
+            gameModeFeedback = FeedbackBanner(text: L10n.shared.t("gamemode.status_no_pinned"), isError: true)
+            return
+        }
+
+        isTogglingGameMode = true
+        gameModeFeedback = nil
+
+        if isDemoMode {
+            isTogglingGameMode = false
+            return
+        }
+
+        let usedBefore = memorySampler.sample(includeDetailedGPU: false).usedBytes
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let suspended = await self.gameModeService.suspendPinnedApps(pinned)
+            let memAfter = self.memorySampler.sample(includeDetailedGPU: false)
+            let freed: UInt64 = usedBefore > memAfter.usedBytes ? (usedBefore - memAfter.usedBytes) : 0
+
+            let session = GameModeSession(
+                isActive: true,
+                activatedAt: Date(),
+                suspendedApps: suspended,
+                freedBytesEstimate: freed
+            )
+            self.gameModeSession = session
+            self.gameModeSessionStore.save(session)
+            self.isTogglingGameMode = false
+
+            if suspended.isEmpty {
+                self.gameModeFeedback = FeedbackBanner(text: L10n.shared.t("gamemode.status_activated_none_running"))
+            } else if freed >= 64 * 1_048_576 {
+                self.gameModeFeedback = FeedbackBanner(
+                    text: L10n.shared.t("gamemode.status_activated_freed", [
+                        "count": "\(suspended.count)",
+                        "memory": L10n.shared.formatMemoryCompact(freed)
+                    ])
+                )
+            } else {
+                self.gameModeFeedback = FeedbackBanner(
+                    text: L10n.shared.t("gamemode.status_activated", ["count": "\(suspended.count)"])
+                )
+            }
+
+            self.tick(forceProcessRefresh: self.isPopoverOpen)
+            if self.selectedTab == .gameMode {
+                self.refreshGameModeApps()
+            }
+            self.statusBarController?.updateAppearance()
+        }
+    }
+
+    public func deactivateGameMode() {
+        guard !isTogglingGameMode, isGameModeActive else { return }
+        let toRestore = gameModeSession.suspendedApps
+        isTogglingGameMode = true
+        gameModeFeedback = nil
+
+        if isDemoMode {
+            gameModeSession = .inactive
+            isTogglingGameMode = false
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let relaunched = await self.gameModeService.restoreSuspendedApps(toRestore)
+            self.gameModeSession = .inactive
+            self.gameModeSessionStore.clear()
+            self.isTogglingGameMode = false
+
+            if relaunched > 0 {
+                self.gameModeFeedback = FeedbackBanner(
+                    text: L10n.shared.t("gamemode.status_deactivated_restored", ["count": "\(relaunched)"])
+                )
+            } else {
+                self.gameModeFeedback = FeedbackBanner(text: L10n.shared.t("gamemode.status_deactivated"))
+            }
+
+            self.tick(forceProcessRefresh: self.isPopoverOpen)
+            if self.selectedTab == .gameMode {
+                self.refreshGameModeApps()
+            }
+            self.statusBarController?.updateAppearance()
+        }
     }
 
     public func applyVRAMLimit(targetMB: Int) {
@@ -361,8 +523,16 @@ public final class AppCoordinator: ObservableObject {
             showTemperatureInMenuBar: true,
             confirmBeforeQuit: true,
             launchAtLogin: true,
-            language: .en
+            language: .en,
+            gameModePinnedBundleIDs: ["com.apple.Safari", "com.apple.dt.Xcode", "com.electron.ollama"]
         )
+        coord.gameModeApps = [
+            GameModeAppItem(bundleIdentifier: "com.apple.Safari", displayName: "Safari", bundlePath: "/Applications/Safari.app", isRunning: true, isPinned: true, wasSuspendedBySession: false),
+            GameModeAppItem(bundleIdentifier: "com.apple.dt.Xcode", displayName: "Xcode", bundlePath: "/Applications/Xcode.app", isRunning: true, isPinned: true, wasSuspendedBySession: false),
+            GameModeAppItem(bundleIdentifier: "com.electron.ollama", displayName: "Ollama", bundlePath: "/Applications/Ollama.app", isRunning: false, isPinned: true, wasSuspendedBySession: false),
+            GameModeAppItem(bundleIdentifier: "com.hnc.Discord", displayName: "Discord", bundlePath: "/Applications/Discord.app", isRunning: true, isPinned: false, wasSuspendedBySession: false),
+            GameModeAppItem(bundleIdentifier: "com.docker.docker", displayName: "Docker", bundlePath: "/Applications/Docker.app", isRunning: false, isPinned: false, wasSuspendedBySession: false)
+        ]
 
         let gb: UInt64 = 1_073_741_824
         coord.memory = MemorySnapshot(

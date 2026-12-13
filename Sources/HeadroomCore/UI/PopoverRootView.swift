@@ -22,6 +22,8 @@ public struct PopoverRootView: View {
                 switch coordinator.selectedTab {
                 case .overview:
                     OverviewTabView(coordinator: coordinator, l10n: l10n)
+                case .gameMode:
+                    GameModeTabView(coordinator: coordinator, l10n: l10n)
                 case .vram:
                     VRAMLimitTabView(coordinator: coordinator, l10n: l10n)
                 case .settings:
@@ -44,7 +46,9 @@ public struct PopoverRootView: View {
                     .lineLimit(1)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
+
+            gameModeHeaderButton
 
             thermalBadge
 
@@ -70,6 +74,43 @@ public struct PopoverRootView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    private var gameModeHeaderButton: some View {
+        let active = coordinator.isGameModeActive
+        return Button {
+            coordinator.toggleGameMode()
+        } label: {
+            HStack(spacing: 4) {
+                if coordinator.isTogglingGameMode {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.75)
+                } else {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                Text(active ? l10n.t("gamemode.on_short") : l10n.t("gamemode.off_short"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(active ? Color.green : Color.primary.opacity(0.8))
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 3.5)
+            .background(
+                active ? Color.green.opacity(0.16) : Color.primary.opacity(0.07),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    active ? Color.green.opacity(0.45) : Color.primary.opacity(0.12),
+                    lineWidth: 0.75
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(coordinator.isTogglingGameMode)
+        .help(active ? l10n.t("gamemode.header_tooltip_on") : l10n.t("gamemode.header_tooltip_off"))
     }
 
     private var thermalBadge: some View {
@@ -107,6 +148,7 @@ public struct PopoverRootView: View {
     private var tabBar: some View {
         HStack(spacing: 4) {
             tabButton(.overview, icon: "memorychip", title: l10n.t("tab.overview"))
+            tabButton(.gameMode, icon: "gamecontroller", title: l10n.t("tab.gamemode"), showDot: coordinator.isGameModeActive)
             tabButton(.vram, icon: "slider.horizontal.3", title: l10n.t("tab.vram"))
             tabButton(.settings, icon: "gearshape", title: l10n.t("tab.settings"))
         }
@@ -114,20 +156,29 @@ public struct PopoverRootView: View {
         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func tabButton(_ tab: PopoverTab, icon: String, title: String) -> some View {
+    private func tabButton(_ tab: PopoverTab, icon: String, title: String, showDot: Bool = false) -> some View {
         let selected = coordinator.selectedTab == tab
         return Button {
             coordinator.selectedTab = tab
+            if tab == .gameMode {
+                coordinator.refreshGameModeApps()
+            }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
                 Text(title)
-                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
                     .lineLimit(1)
+                if showDot {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 5.5, height: 5.5)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5)
+            .padding(.horizontal, 2)
             .background(
                 selected ? Color.primary.opacity(0.13) : Color.clear,
                 in: RoundedRectangle(cornerRadius: 6)
@@ -344,10 +395,19 @@ private struct OverviewTabView: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(spacing: 4) {
                         ForEach(coordinator.processes) { entry in
+                            let canPin = coordinator.isEligibleForGameModePin(entry)
+                            let isPinned = entry.bundleIdentifier.map { coordinator.isGameModePinned($0) } ?? false
                             ProcessRowView(
                                 entry: entry,
                                 isConfirming: coordinator.confirmingPID == entry.pid,
+                                canPinForGameMode: canPin,
+                                isPinnedForGameMode: isPinned,
                                 l10n: l10n,
+                                onToggleGameModePin: {
+                                    if let bid = entry.bundleIdentifier {
+                                        coordinator.toggleGameModePin(bid)
+                                    }
+                                },
                                 onRequestQuit: { force in
                                     coordinator.requestQuitProcess(entry, force: force)
                                 },
@@ -371,7 +431,10 @@ private struct OverviewTabView: View {
 private struct ProcessRowView: View {
     let entry: ProcessEntry
     let isConfirming: Bool
+    let canPinForGameMode: Bool
+    let isPinnedForGameMode: Bool
     @ObservedObject var l10n: L10n
+    let onToggleGameModePin: () -> Void
     let onRequestQuit: (Bool) -> Void
     let onConfirmQuit: (Bool) -> Void
     let onCancelConfirm: () -> Void
@@ -381,6 +444,20 @@ private struct ProcessRowView: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
+                if canPinForGameMode {
+                    Button(action: onToggleGameModePin) {
+                        Image(systemName: isPinnedForGameMode ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(isPinnedForGameMode ? Color.green : Color.secondary.opacity(0.55))
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                    .help(l10n.t("gamemode.pin_tooltip"))
+                } else {
+                    Color.clear
+                        .frame(width: 16, height: 16)
+                }
+
                 Image(nsImage: ProcessMonitor.icon(for: entry))
                     .resizable()
                     .interpolation(.high)
@@ -470,6 +547,272 @@ private struct ProcessRowView: View {
         .onHover { hovering in
             isHovered = hovering
         }
+    }
+}
+
+// MARK: - Game Mode Tab (Pinned Apps + ON/OFF Suspend & Restore)
+
+private struct GameModeTabView: View {
+    @ObservedObject var coordinator: AppCoordinator
+    @ObservedObject var l10n: L10n
+
+    @State private var searchQuery: String = ""
+
+    private var filteredApps: [GameModeAppItem] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return coordinator.gameModeApps }
+        return coordinator.gameModeApps.filter {
+            $0.displayName.localizedCaseInsensitiveContains(q)
+                || $0.bundleIdentifier.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private var pinnedCount: Int {
+        coordinator.settings.gameModePinnedBundleIDs.count
+    }
+
+    private var pinnedRunningCount: Int {
+        coordinator.gameModeApps.filter { $0.isPinned && $0.isRunning }.count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            statusCard
+
+            if let feedback = coordinator.gameModeFeedback {
+                FeedbackPillView(banner: feedback)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Text(l10n.t("gamemode.apps_title"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer()
+                    Text(l10n.t("gamemode.pinned_count", ["count": "\(pinnedCount)"]))
+                        .font(.system(size: 10.5).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Button {
+                        coordinator.refreshGameModeApps()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(l10n.t("app.refresh"))
+                }
+                .padding(.horizontal, 2)
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    TextField(l10n.t("gamemode.search_placeholder"), text: $searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5.5)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
+
+                if filteredApps.isEmpty {
+                    Text(l10n.t("gamemode.apps_empty"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 24)
+                } else {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        LazyVStack(spacing: 3.5) {
+                            ForEach(filteredApps) { item in
+                                GameModeAppRowView(item: item, l10n: l10n) {
+                                    coordinator.toggleGameModePin(item.bundleIdentifier)
+                                }
+                            }
+                        }
+                        .padding(.trailing, 2)
+                    }
+                    .frame(height: 274)
+                }
+            }
+        }
+        .padding(12)
+        .onAppear {
+            if coordinator.gameModeApps.isEmpty {
+                coordinator.refreshGameModeApps()
+            }
+        }
+    }
+
+    private var statusCard: some View {
+        let active = coordinator.isGameModeActive
+        let suspendedCount = coordinator.gameModeSession.suspendedApps.count
+        let freedBytes = coordinator.gameModeSession.freedBytesEstimate
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(active ? Color.green.opacity(0.18) : Color.primary.opacity(0.08))
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(active ? Color.green : Color.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(l10n.t("gamemode.title"))
+                            .font(.system(size: 13, weight: .semibold))
+                        if active {
+                            Text(l10n.t("gamemode.active_badge"))
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Color.green.opacity(0.16), in: Capsule())
+                        }
+                    }
+
+                    Text(statusSubtitle(active: active, suspendedCount: suspendedCount, freedBytes: freedBytes))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+            }
+
+            Button {
+                coordinator.toggleGameMode()
+            } label: {
+                HStack(spacing: 6) {
+                    if coordinator.isTogglingGameMode {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: active ? "arrow.uturn.backward.circle.fill" : "play.circle.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    Text(buttonLabel(active: active, suspendedCount: suspendedCount))
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 3)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(active ? Color.orange : Color.green)
+            .disabled(coordinator.isTogglingGameMode || (!active && pinnedCount == 0))
+        }
+        .padding(11)
+        .background(
+            (active ? Color.green.opacity(0.08) : Color.primary.opacity(0.05)),
+            in: RoundedRectangle(cornerRadius: 10)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(active ? Color.green.opacity(0.28) : Color.primary.opacity(0.08), lineWidth: 0.85)
+        )
+    }
+
+    private func statusSubtitle(active: Bool, suspendedCount: Int, freedBytes: UInt64) -> String {
+        if active {
+            if suspendedCount == 0 {
+                return l10n.t("gamemode.subtitle_active_zero")
+            }
+            if freedBytes >= 64 * 1_048_576 {
+                return l10n.t("gamemode.subtitle_active_freed", [
+                    "count": "\(suspendedCount)",
+                    "memory": l10n.formatMemoryCompact(freedBytes)
+                ])
+            }
+            return l10n.t("gamemode.subtitle_active", ["count": "\(suspendedCount)"])
+        }
+        if pinnedCount == 0 {
+            return l10n.t("gamemode.subtitle_empty")
+        }
+        return l10n.t("gamemode.subtitle_ready", [
+            "running": "\(pinnedRunningCount)",
+            "pinned": "\(pinnedCount)"
+        ])
+    }
+
+    private func buttonLabel(active: Bool, suspendedCount: Int) -> String {
+        if active {
+            if suspendedCount > 0 {
+                return l10n.t("gamemode.deactivate_restore", ["count": "\(suspendedCount)"])
+            }
+            return l10n.t("gamemode.deactivate")
+        }
+        return l10n.t("gamemode.activate")
+    }
+}
+
+private struct GameModeAppRowView: View {
+    let item: GameModeAppItem
+    @ObservedObject var l10n: L10n
+    let onTogglePin: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onTogglePin) {
+            HStack(spacing: 8) {
+                Image(systemName: item.isPinned ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(item.isPinned ? Color.green : Color.secondary.opacity(0.6))
+                    .frame(width: 16, height: 16)
+
+                Image(nsImage: GameModeService.icon(for: item))
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 19, height: 19)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+
+                Text(item.displayName)
+                    .font(.system(size: 12, weight: item.isPinned ? .medium : .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 6)
+
+                if item.wasSuspendedBySession && !item.isRunning {
+                    Text(l10n.t("gamemode.badge_suspended"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Color.orange.opacity(0.14), in: Capsule())
+                } else if item.isRunning {
+                    Text(l10n.t("gamemode.badge_running"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Color.green.opacity(0.14), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
+            .background(
+                (isHovered ? Color.primary.opacity(0.07) : Color.primary.opacity(0.03)),
+                in: RoundedRectangle(cornerRadius: 7)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }
 

@@ -53,6 +53,7 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
             memory: coordinator.memory,
             thermal: coordinator.thermal,
             settings: coordinator.settings,
+            isGameModeActive: coordinator.isGameModeActive,
             l10n: L10n.shared
         )
         let requiredWidth = view.update(state: state)
@@ -147,11 +148,27 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         let l10n = L10n.shared
 
         let menu = NSMenu()
+
+        let gameTitle: String
+        if coordinator.isGameModeActive {
+            gameTitle = l10n.t("gamemode.menu_deactivate", ["count": "\(coordinator.gameModeSession.suspendedApps.count)"])
+        } else {
+            gameTitle = l10n.t("gamemode.menu_activate")
+        }
+        let gameItem = NSMenuItem(title: gameTitle, action: #selector(menuToggleGameMode), keyEquivalent: "g")
+        gameItem.target = self
+        gameItem.state = coordinator.isGameModeActive ? .on : .off
+        menu.addItem(gameItem)
+
         let refreshItem = NSMenuItem(title: l10n.t("app.refresh"), action: #selector(menuRefresh), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
 
         menu.addItem(.separator())
+
+        let gameTabItem = NSMenuItem(title: l10n.t("tab.gamemode"), action: #selector(menuOpenGameMode), keyEquivalent: "")
+        gameTabItem.target = self
+        menu.addItem(gameTabItem)
 
         let vramItem = NSMenuItem(title: l10n.t("tab.vram"), action: #selector(menuOpenVRAM), keyEquivalent: "")
         vramItem.target = self
@@ -168,6 +185,14 @@ public final class StatusBarController: NSObject, NSPopoverDelegate {
         menu.addItem(quitItem)
 
         NSMenu.popUpContextMenu(menu, with: event, for: button)
+    }
+
+    @objc private func menuToggleGameMode() {
+        coordinator.toggleGameMode()
+    }
+
+    @objc private func menuOpenGameMode() {
+        openPopover(selecting: .gameMode)
     }
 
     @objc private func menuRefresh() {
@@ -203,6 +228,7 @@ public struct StatusBarRenderState: Equatable {
         memory: MemorySnapshot,
         thermal: ThermalSnapshot,
         settings: HeadroomSettings,
+        isGameModeActive: Bool = false,
         l10n: L10n
     ) -> StatusBarRenderState {
         let text: String
@@ -228,7 +254,10 @@ public struct StatusBarRenderState: Equatable {
 
         let availStr = l10n.formatGB(memory.availableBytes)
         let totalStr = l10n.formatWholeGB(memory.totalBytes)
-        let tooltip = "\(l10n.t("app.name")): \(l10n.t("memory.free_of_total", ["available": availStr, "total": totalStr]))"
+        var tooltip = "\(l10n.t("app.name")): \(l10n.t("memory.free_of_total", ["available": availStr, "total": totalStr]))"
+        if isGameModeActive {
+            tooltip += " (\(l10n.t("gamemode.active_badge")))"
+        }
 
         return StatusBarRenderState(
             style: settings.menuBarStyle,

@@ -41,6 +41,7 @@ final class HeadroomAppDelegate: NSObject, NSApplicationDelegate {
 
         let captures: [(String, PopoverTab, CGFloat)] = [
             ("popover_overview.png", .overview, 556),
+            ("popover_gamemode.png", .gameMode, 560),
             ("popover_vram.png", .vram, 520),
             ("popover_settings.png", .settings, 588)
         ]
