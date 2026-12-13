@@ -283,8 +283,8 @@ private final class StatusBarIndicatorView: NSView {
     private let tempFont = NSFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .regular)
 
     private let horizontalPadding: CGFloat = 6
-    private let gaugeWidth: CGFloat = 26
-    private let gaugeHeight: CGFloat = 10
+    private let gaugeWidth: CGFloat = 10
+    private let gaugeHeight: CGFloat = 14
     private let spacing: CGFloat = 5
     private let dotSize: CGFloat = 5
 
@@ -337,7 +337,7 @@ private final class StatusBarIndicatorView: NSView {
             width += ceil(size.width)
         }
 
-        return max(width, 28)
+        return max(width, 22)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -352,14 +352,17 @@ private final class StatusBarIndicatorView: NSView {
         let midY = bounds.midY
 
         if state.style == .gauge || state.style == .both {
+            let gaugeX = (state.style == .gauge && state.tempText == nil)
+                ? round(bounds.midX - gaugeWidth / 2.0)
+                : x
             let gaugeRect = NSRect(
-                x: x,
+                x: gaugeX,
                 y: round(midY - gaugeHeight / 2.0),
                 width: gaugeWidth,
                 height: gaugeHeight
             )
-            drawGauge(in: gaugeRect, state: state, primaryColor: primaryColor)
-            x += gaugeWidth + spacing
+            drawVerticalGauge(in: gaugeRect, state: state, primaryColor: primaryColor)
+            x = gaugeX + gaugeWidth + spacing
         } else if state.thermalTintEnabled {
             let dotRect = NSRect(
                 x: x,
@@ -410,26 +413,26 @@ private final class StatusBarIndicatorView: NSView {
         }
     }
 
-    private func drawGauge(in rect: NSRect, state: StatusBarRenderState, primaryColor: NSColor) {
-        let radius: CGFloat = 3.0
+    private func drawVerticalGauge(in rect: NSRect, state: StatusBarRenderState, primaryColor: NSColor) {
+        let radius: CGFloat = 2.5
         let outerPath = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
 
         // Subtle track background
         primaryColor.withAlphaComponent(0.14).setFill()
         outerPath.fill()
 
-        // Inner fill bar
+        // Inner vertical fill rising from bottom to top (distinct from horizontal battery icon)
         let inset: CGFloat = 1.5
         let innerBounds = rect.insetBy(dx: inset, dy: inset)
         let clampedFraction = min(max(state.usedFraction, 0.0), 1.0)
-        let fillWidth = max(clampedFraction > 0.01 ? 2.0 : 0.0, innerBounds.width * clampedFraction)
+        let fillHeight = max(clampedFraction > 0.01 ? 1.8 : 0.0, innerBounds.height * clampedFraction)
 
-        if fillWidth > 0 {
+        if fillHeight > 0 {
             let fillRect = NSRect(
                 x: innerBounds.minX,
                 y: innerBounds.minY,
-                width: fillWidth,
-                height: innerBounds.height
+                width: innerBounds.width,
+                height: fillHeight
             )
             let fillColor: NSColor
             if state.thermalTintEnabled {
@@ -437,10 +440,25 @@ private final class StatusBarIndicatorView: NSView {
             } else if state.pressureLevel != .normal {
                 fillColor = HeadroomPalette.pressureNSColor(for: state.pressureLevel)
             } else {
-                fillColor = primaryColor.withAlphaComponent(0.86)
+                fillColor = primaryColor.withAlphaComponent(0.88)
             }
+
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: innerBounds, xRadius: 1.3, yRadius: 1.3).addClip()
             fillColor.setFill()
-            NSBezierPath(roundedRect: fillRect, xRadius: 1.6, yRadius: 1.6).fill()
+            NSBezierPath(rect: fillRect).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        // Subtle third-marks so level reads instantly as a vertical memory column
+        for ratio in [1.0 / 3.0, 2.0 / 3.0] {
+            let tickY = innerBounds.minY + innerBounds.height * ratio
+            let isOverFill = (tickY - innerBounds.minY) <= fillHeight
+            let tickColor = isOverFill
+                ? NSColor.black.withAlphaComponent(0.24)
+                : primaryColor.withAlphaComponent(0.22)
+            tickColor.setFill()
+            NSRect(x: innerBounds.minX + 1.0, y: tickY - 0.25, width: innerBounds.width - 2.0, height: 0.5).fill()
         }
 
         // Crisp hairline border
@@ -448,7 +466,7 @@ private final class StatusBarIndicatorView: NSView {
         if state.thermalTintEnabled && state.thermalLevel >= .serious {
             borderColor = HeadroomPalette.thermalNSColor(for: state.thermalLevel).withAlphaComponent(0.85)
         } else {
-            borderColor = primaryColor.withAlphaComponent(0.55)
+            borderColor = primaryColor.withAlphaComponent(0.60)
         }
         borderColor.setStroke()
         outerPath.lineWidth = 1.0
